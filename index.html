@@ -28,8 +28,8 @@ const LINES = ['new like','3 unread','breaking news','your streak!','sale ends s
   'who viewed you','new episode','reply all','limited drop'];
 const DEAD_LINES = ['1 new notification','still 1 unread','are you there?','your streak ended'];
 const BASE = [58, 34, 66], DRY = [222, 182, 128];
-const COVER = location.hash === '#cover';
 const QS = new URLSearchParams(location.search);
+const COVER = location.hash === '#cover' || QS.has('cover');
 const FW = +QS.get('w') || 0, FH = +QS.get('h') || 0;
 
 let W, H, DPR, U, HY, GY0, GY1, OX, OY, PRX, PRY;
@@ -105,7 +105,7 @@ function addFig(x, y, dir, life) {
 
 function spawnEdge(T) {
   const left = Math.random() < 0.5, y = rnd(GY0, GY1), s = sc(y);
-  const life = lerp(15, 9, T) * rnd(0.85, 1.15);
+  const life = lerp(14, 6.5, T) * rnd(0.85, 1.15);
   addFig(left ? -U * s * 1.3 : W + U * s * 1.3, y, left ? 1 : -1, life);
 }
 
@@ -115,6 +115,16 @@ function reset() {
   addFig(W * 0.3, lerp(GY0, GY1, 0.42), 1, 16);
   addFig(W * 0.56, lerp(GY0, GY1, 0.82), -1, 20);
   if (W > H) addFig(W * 0.12, lerp(GY0, GY1, 0.12), 1, 23);
+  if (COVER) {
+    elapsed = 44;
+    const ys = [0.2, 0.7, 0.4, 0.95, 0.55], lives = [0.9, 0.5, 0.75, 0.35, 0.6];
+    for (let i = 0; i < 5; i++) addFig(W * (0.08 + 0.15 * i), lerp(GY0, GY1, ys[i]), i % 2 ? -1 : 1, 60).life = lives[i];
+    for (let i = 0; i < 5; i++) {
+      const f = addFig(0, 0, 1, 60), p = seatPos(i);
+      f.x = p.x; f.y = p.y; f.state = 'sit'; f.seat = i; f.sitDir = f.x < OX ? 1 : -1;
+    }
+    seatNext = 5;
+  }
 }
 
 /* ---------- poses (local units, facing right, ground at y=0) ---------- */
@@ -212,7 +222,7 @@ function updFig(f, dt) {
     }
   } else if (f.state === 'walk') {
     f.life = Math.min(1, f.life + dt * 0.15);
-    const tg = walkTarget(f), dx = tg.x - f.x, dy = tg.y - f.y, d = Math.hypot(dx, dy), sp = fu * 1.6;
+    const tg = walkTarget(f), dx = tg.x - f.x, dy = tg.y - f.y, d = Math.hypot(dx, dy), sp = fu * 2.3;
     if (Math.abs(dx) > 1) f.dir = dx > 0 ? 1 : -1;
     f.ph += dt * 9;
     if (d <= sp * dt) {
@@ -240,15 +250,16 @@ function update(dt) {
     spawnT -= dt;
     if (spawnT <= 0) {
       let crawling = 0; for (const f of figs) if (f.state === 'crawl') crawling++;
-      if (crawling < 16) spawnEdge(T);
-      spawnT = lerp(3.0, 1.1, T) * rnd(0.8, 1.2);
+      if (crawling < 18) spawnEdge(T);
+      if (T > 0.5 && crawling < 17 && Math.random() < T - 0.4) spawnEdge(T);
+      spawnT = lerp(2.8, 0.85, T) * rnd(0.8, 1.2);
     }
     if (COVER) {
       autoT -= dt;
       if (autoT <= 0) {
         autoT = 1.7;
         const c = figs.filter(f => f.state === 'crawl' && f.x > U && f.x < W - U);
-        if (c.length > 3) save(c[0]);
+        if (c.length > 1) save(c[0]);
       }
     }
   }
