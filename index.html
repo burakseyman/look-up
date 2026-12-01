@@ -65,6 +65,7 @@ function ridge(base, amp, c1, c2) {
 }
 
 function layout() {
+  const o = W ? { W, H, HY, GY0, GY1 } : null;
   DPR = FW ? 1 : Math.min(2, window.devicePixelRatio || 1);
   W = FW || Math.max(1, window.innerWidth); H = FH || Math.max(1, window.innerHeight);
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
@@ -85,6 +86,26 @@ function layout() {
   }
   stars = [];
   for (let i = 0; i < 50; i++) stars.push({ x: rnd(0, W), y: rnd(0, HY * 0.85), r: rnd(0.6, 1.6), tw: rnd(0, 6.28) });
+  if (o && figs && (o.W !== W || o.H !== H)) {
+    const mx = x => x * W / o.W;
+    const my = y => y >= o.GY0 - 1 ? GY0 + (y - o.GY0) / (o.GY1 - o.GY0) * (GY1 - GY0) : HY + (y - o.HY) * (H - HY) / (o.H - o.HY);
+    for (const f of figs) {
+      f.x = mx(f.x); f.y = my(f.y); f.exitX = f.exitX < 0 ? -U * 3 : W + U * 3;
+      for (const t of f.track) { t[0] = mx(t[0]); t[1] = my(t[1]); }
+      if (f.seat >= 0 && (f.state === 'sit' || f.state === 'drink')) { const p = seatPos(f.seat); f.x = p.x; f.y = p.y; f.sitDir = f.x < OX ? 1 : -1; }
+    }
+    for (const p of phones) { p.x = mx(p.x); p.y = my(p.y); p.gy = my(p.gy); }
+    for (const m of mounds) { m.x = mx(m.x); m.y = my(m.y); }
+    for (const p of parts) { p.x = mx(p.x); p.y = my(p.y); }
+  }
+}
+
+function pillText(txt, x, y, fs, a) {
+  const tw = cx.measureText(txt).width;
+  cx.save(); cx.globalAlpha = a;
+  cx.fillStyle = 'rgba(70,32,24,0.28)'; rr(x - tw / 2 - fs * 0.8, y - fs * 0.85, tw + fs * 1.6, fs * 1.7, fs * 0.85); cx.fill();
+  cx.fillStyle = '#fffaf0'; cx.fillText(txt, x, y + 1);
+  cx.restore();
 }
 
 function inPool(x, y, pad) {
@@ -476,17 +497,11 @@ function draw() {
 
   const fs = clamp(U * 0.42, 13, 19);
   cx.font = `700 ${fs}px ${F}`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-  if (!ended) {
-    const txt = `looked up ${saved}   ·   dust ${dust}`;
-    cx.fillStyle = 'rgba(80,36,24,0.3)'; cx.fillText(txt, W / 2 + 1, fs * 1.5 + 2);
-    cx.fillStyle = '#fffaf0'; cx.fillText(txt, W / 2, fs * 1.5);
-  }
+  if (!ended && !COVER) pillText(`looked up ${saved}   ·   dust ${dust}`, W / 2, fs * 1.6, fs, 1);
   if (!firstSave && !COVER && elapsed < 11 && !ended) {
-    const a = (0.65 + 0.35 * Math.sin(time * 4)) * (elapsed > 9 ? (11 - elapsed) / 2 : 1);
-    cx.save(); cx.globalAlpha = a; cx.font = `600 ${fs * 0.95}px ${F}`;
-    const ht = 'tap the ones staring at their phones';
-    cx.fillStyle = 'rgba(80,36,24,0.3)'; cx.fillText(ht, W / 2 + 1, fs * 3.1 + 2);
-    cx.fillStyle = '#fffaf0'; cx.fillText(ht, W / 2, fs * 3.1); cx.restore();
+    const a = (0.7 + 0.3 * Math.sin(time * 4)) * (elapsed > 9 ? (11 - elapsed) / 2 : 1);
+    cx.font = `600 ${fs * 0.92}px ${F}`;
+    pillText('tap the ones staring at their phones', W / 2, fs * 3.7, fs * 0.92, a);
     const f = figs.find(q => q.state === 'crawl' && q.x > 0 && q.x < W);
     if (f) {
       const fu = U * sc(f.y), r = fu * (1.05 + 0.15 * Math.sin(time * 4));
