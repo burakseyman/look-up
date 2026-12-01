@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Look Up</title>
+<meta name="description" content="Tap the people crawling through the desert on their phones before the sun turns them to dust.">
+<meta property="og:title" content="Look Up">
+<meta property="og:description" content="Tap the people crawling through the desert on their phones before the sun turns them to dust.">
+<meta property="og:image" content="https://burakseyman.github.io/look-up/cover.png">
+<meta name="theme-color" content="#f39e56">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#f39e56;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  canvas{display:block;touch-action:none;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Look Up: tap the people staring at their phones to save them"></canvas>
+<script>
+(() => {
+'use strict';
+const cv = document.getElementById('c');
+const cx = cv.getContext('2d');
+const ROUND = 80;
+const F = 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+const LINES = ['new like','3 unread','breaking news','your streak!','sale ends soon','someone replied',
+  'low battery','you won’t believe this','trending now','1 new follower','ping','last chance',
+  'who viewed you','new episode','reply all','limited drop'];
+const DEAD_LINES = ['1 new notification','still 1 unread','are you there?','your streak ended'];
+const BASE = [58, 34, 66], DRY = [222, 182, 128];
+const COVER = location.hash === '#cover';
+const QS = new URLSearchParams(location.search);
+const FW = +QS.get('w') || 0, FH = +QS.get('h') || 0;
+
+let W, H, DPR, U, HY, GY0, GY1, OX, OY, PRX, PRY;
+let far = [], mid = [], near = [], pebbles = [], stars = [];
+let figs, phones, parts, floats, mounds, saved, dust, elapsed, spawnT, ended, endT, firstSave, seatNext;
+let time = 0, autoT = 1.4, seedN = 0;
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const mixc = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const rgba = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const pick = a => a[(Math.random() * a.length) | 0];
+const sc = y => 0.5 + 0.7 * clamp((y - HY) / (H - HY), 0, 1);
+const easeOut = t => 1 - (1 - t) * (1 - t);
+
+function rr(x, y, w, h, r) {
+  cx.beginPath();
+  cx.moveTo(x + r, y); cx.lineTo(x + w - r, y); cx.quadraticCurveTo(x + w, y, x + w, y + r);
+  cx.lineTo(x + w, y + h - r); cx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  cx.lineTo(x + r, y + h); cx.quadraticCurveTo(x, y + h, x, y + h - r);
+  cx.lineTo(x, y + r); cx.quadraticCurveTo(x, y, x + r, y); cx.closePath();
+}
+function ellipse(x, y, rx, ry) { cx.beginPath(); cx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, Math.PI * 2); }
+
+function ridge(base, amp, c1, c2) {
+  const p1 = rnd(0, 6.28), p2 = rnd(0, 6.28), f1 = Math.PI * 2 * c1 / W, f2 = Math.PI * 2 * c2 / W, pts = [];
+  for (let x = -10; x <= W + 18; x += 8) {
+    pts.push([x, base - amp * (0.65 * (0.5 + 0.5 * Math.sin(x * f1 + p1)) + 0.35 * (0.5 + 0.5 * Math.sin(x * f2 + p2)))]);
+  }
+  return pts;
+}
+
+function layout() {
+  DPR = FW ? 1 : Math.min(2, window.devicePixelRatio || 1);
+  W = FW || Math.max(1, window.innerWidth); H = FH || Math.max(1, window.innerHeight);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  U = clamp(Math.min(W, H) * 0.075, 20, 56);
+  const portrait = W < H * 0.9;
+  HY = H * (portrait ? 0.33 : 0.38);
+  GY0 = HY + (H - HY) * 0.22; GY1 = H - U * 0.55;
+  OX = W * (portrait ? 0.7 : 0.82); OY = HY + (H - HY) * (portrait ? 0.4 : 0.45);
+  const s = sc(OY); PRX = U * 2.1 * s; PRY = U * 0.55 * s;
+  far = ridge(HY, U * 0.6, 1.1, 2.6);
+  mid = ridge(HY + (H - HY) * 0.08, U * 0.55, 1.7, 3.3);
+  near = ridge(HY + (H - HY) * 0.17, U * 0.4, 0.9, 2.2);
+  pebbles = [];
+  for (let i = 0; i < 46; i++) {
+    const x = rnd(0, W), y = rnd(GY0 - U * 0.4, H);
+    if (!inPool(x, y, U * 0.8)) pebbles.push({ x, y, r: rnd(0.8, 2.2) * sc(y) });
+  }
+  stars = [];
+  for (let i = 0; i < 50; i++) stars.push({ x: rnd(0, W), y: rnd(0, HY * 0.85), r: rnd(0.6, 1.6), tw: rnd(0, 6.28) });
+}
+
+function inPool(x, y, pad) {
+  const a = (x - OX) / (PRX + pad), b = (y - OY) / (PRY + pad * 0.5);
+  return a * a + b * b < 1;
+}
+
+function seatPos(i) {
+  const row = i < 7 ? 0 : 1, k = row ? i - 7 : i, ang = Math.PI * (0.12 + 0.76 * k / 6), s = sc(OY);
+  return { x: OX + Math.cos(ang) * (PRX + U * s * (0.55 + row * 0.8)), y: OY + Math.sin(ang) * (PRY + U * s * (0.35 + row * 0.6)) };
+}
+
+function addFig(x, y, dir, life) {
+  const f = { x, y, dir, speed: rnd(0.22, 0.34), life: 1, maxLife: life, state: 'crawl', ph: rnd(0, 6.28), p: 0,
+    bub: null, bubT: rnd(0.3, 2.2), track: [], seat: -1, exitX: 0, sitDir: 1, seed: (seedN++) * 1.7, gone: false };
+  figs.push(f); return f;
+}
+
+function spawnEdge(T) {
+  const left = Math.random() < 0.5, y = rnd(GY0, GY1), s = sc(y);
+  const life = lerp(15, 9, T) * rnd(0.85, 1.15);
+  addFig(left ? -U * s * 1.3 : W + U * s * 1.3, y, left ? 1 : -1, life);
+}
+
+function reset() {
+  figs = []; phones = []; parts = []; floats = []; mounds = [];
+  saved = 0; dust = 0; elapsed = 0; spawnT = 2.4; ended = false; endT = 0; firstSave = false; seatNext = 0;
+  addFig(W * 0.3, lerp(GY0, GY1, 0.42), 1, 16);
+  addFig(W * 0.56, lerp(GY0, GY1, 0.82), -1, 20);
+  if (W > H) addFig(W * 0.12, lerp(GY0, GY1, 0.12), 1, 23);
+}
+
+/* ---------- poses (local units, facing right, ground at y=0) ---------- */
+function crawlPose(ph) {
+  const a = Math.sin(ph), b = Math.sin(ph + Math.PI);
+  return { hip: [-0.5, -0.3 - 0.03 * a], sh: [0.2, -0.34], head: [0.47, -0.38], h1: [0.72, -0.24 + 0.015 * a], h2: [0.45 + 0.16 * a, -0.02],
+    k1: [-0.82, -0.05], f1: [-1.12, -0.16 + 0.04 * a], k2: [-0.76 + 0.1 * b, -0.04], f2: [-1.06 + 0.1 * b, -0.1] };
+}
+function standPose(ph, w) {
+  const a = w ? Math.sin(ph) : 0;
+  return { hip: [0, -0.55], sh: [0.02, -0.98], head: [0.06, -1.2], h1: [0.1 + 0.18 * a, -0.58], h2: [-0.08 - 0.18 * a, -0.58],
+    k1: [0.06 + 0.1 * a, -0.28], f1: [0.08 + 0.22 * a, 0], k2: [-0.04 - 0.1 * a, -0.28], f2: [-0.06 - 0.22 * a, 0] };
+}
+function sitPose(t, drink) {
+  if (drink) return { hip: [0, -0.22], sh: [0.28, -0.5], head: [0.48, -0.5], h1: [0.62, -0.1], h2: [0.58, -0.08],
+    k1: [0.3, -0.36], f1: [0.46, 0], k2: [0.26, -0.32], f2: [0.4, 0] };
+  const bob = Math.sin(t * 1.5) * 0.012;
+  return { hip: [0, -0.22], sh: [0.06, -0.66 + bob], head: [0.12, -0.88 + bob], h1: [0.3, -0.36], h2: [0.26, -0.33],
+    k1: [0.32, -0.38], f1: [0.46, 0], k2: [0.28, -0.35], f2: [0.42, 0] };
+}
+function blend(A, B, t) {
+  const o = {};
+  for (const k in A) o[k] = [lerp(A[k][0], B[k][0], t), lerp(A[k][1], B[k][1], t)];
+  return o;
+}
+
+/* ---------- actions ---------- */
+function puff(x, y, s, n, col) {
+  for (let i = 0; i < n; i++) {
+    const life = rnd(0.45, 0.9);
+    parts.push({ x, y, vx: rnd(-1, 1) * U * 0.9, vy: -U * rnd(0.4, 1.4), g: U * 3, life, max: life, r: rnd(1.2, 2.8) * s, col: col || [245, 214, 160] });
+  }
+}
+
+function save(f) {
+  if (f.state !== 'crawl') return;
+  const fu = U * sc(f.y);
+  f.state = 'rise'; f.p = 0; f.bub = null; saved++; firstSave = true;
+  phones.push({ x: f.x + f.dir * 0.72 * fu, y: f.y - 0.24 * fu, gy: clamp(f.y + rnd(-0.1, 0.5) * fu, GY0, GY1 + U * 0.3),
+    vx: -f.dir * U * rnd(1.6, 3.2), vy: -U * rnd(5, 7), rot: 0, vr: rnd(-14, 14), lit: 1, t: 0, landed: false, s: sc(f.y), dead: false, bub: null, a: 1 });
+  floats.push({ txt: 'looked up', x: f.x, y: f.y - 1.55 * fu, t: 0 });
+  for (let i = 0; i < 9; i++) {
+    const life = rnd(0.5, 1);
+    parts.push({ x: f.x + f.dir * 0.4 * fu, y: f.y - 0.6 * fu, vx: rnd(-1, 1) * U * 1.2, vy: -U * rnd(0.6, 1.8), g: U * 1.5, life, max: life, r: rnd(1.4, 2.6), col: [255, 246, 200] });
+  }
+}
+
+function crumble(f) {
+  const s = sc(f.y), fu = U * s, P = crawlPose(f.ph), col = mixc(BASE, DRY, 0.85);
+  const segs = [['hip', 'sh'], ['sh', 'h1'], ['sh', 'h2'], ['hip', 'k1'], ['k1', 'f1'], ['hip', 'k2'], ['k2', 'f2']];
+  const add = (lx, ly) => {
+    const life = rnd(1.4, 2.9);
+    parts.push({ x: f.x + lx * f.dir * fu, y: f.y + ly * fu, vx: U * rnd(0.35, 1.4), vy: -U * rnd(0.05, 0.6), g: -U * 0.08, life, max: life, r: rnd(1, 2.4) * s * U / 30, col });
+  };
+  for (const [a, b] of segs) for (let k = 0; k <= 6; k++) add(lerp(P[a][0], P[b][0], k / 6), lerp(P[a][1], P[b][1], k / 6));
+  for (let k = 0; k < 12; k++) { const an = rnd(0, 6.28), r = rnd(0, 0.17); add(P.head[0] + Math.cos(an) * r, P.head[1] + Math.sin(an) * r); }
+  phones.push({ x: f.x + f.dir * 0.72 * fu, y: f.y - 0.06 * fu, gy: f.y - 0.06 * fu, vx: 0, vy: 0, rot: f.dir * 0.9 + rnd(-0.3, 0.3), vr: 0,
+    lit: 1, t: 0, landed: true, s, dead: true, bub: { txt: pick(DEAD_LINES), t: -0.4 }, a: 1 });
+  mounds.push({ x: f.x - f.dir * 0.3 * fu, y: f.y, s, t: 0 });
+  f.gone = true; dust++;
+}
+
+function walkTarget(f) {
+  const sp = f.seat >= 0 ? seatPos(f.seat) : { x: f.exitX, y: f.y };
+  for (let k = 1; k < 8; k++) {
+    const t = k / 8, x = lerp(f.x, sp.x, t), y = lerp(f.y, sp.y, t);
+    if (inPool(x, y, U * 0.15)) {
+      return { x: f.x < OX ? OX - PRX - U * 1.1 : OX + PRX + U * 1.1, y: OY + PRY + U * 0.7, via: true };
+    }
+  }
+  return sp;
+}
+
+/* ---------- update ---------- */
+function updFig(f, dt) {
+  const fu = U * sc(f.y);
+  if (f.state === 'crawl') {
+    f.ph += dt * 4.2 * (0.45 + 0.55 * f.life);
+    const surge = 0.55 + 0.45 * Math.max(0, Math.sin(f.ph));
+    f.x += f.dir * f.speed * fu * (0.35 + 0.65 * f.life) * surge * dt;
+    f.y = clamp(f.y + Math.sin(f.ph * 0.11 + f.seed) * fu * 0.05 * dt, GY0, GY1);
+    if (f.x < fu * 1.1 && f.dir < 0) f.dir = 1;
+    if (f.x > W - fu * 1.1 && f.dir > 0) f.dir = -1;
+    if (inPool(f.x + f.dir * fu * 1.2, f.y, fu * 0.3)) f.dir = -f.dir;
+    if (!ended) { f.life -= dt / f.maxLife; if (f.life <= 0) { crumble(f); return; } }
+    f.bubT -= dt;
+    if (f.bubT <= 0 && !f.bub) { f.bub = { txt: pick(LINES), t: 0 }; f.bubT = rnd(2.6, 5.5); }
+    const lt = f.track[f.track.length - 1], tx = f.x - f.dir * fu * 0.95;
+    if (!lt || Math.hypot(lt[0] - tx, lt[1] - f.y) > fu * 0.3) { f.track.push([tx, f.y]); if (f.track.length > 30) f.track.shift(); }
+  } else if (f.state === 'rise') {
+    f.p += dt / 0.6;
+    if (f.p >= 1) {
+      f.state = 'walk'; f.ph = 0;
+      if (seatNext < 14) f.seat = seatNext++; else f.exitX = f.x < OX ? -U * 3 : W + U * 3;
+    }
+  } else if (f.state === 'walk') {
+    f.life = Math.min(1, f.life + dt * 0.15);
+    const tg = walkTarget(f), dx = tg.x - f.x, dy = tg.y - f.y, d = Math.hypot(dx, dy), sp = fu * 1.6;
+    if (Math.abs(dx) > 1) f.dir = dx > 0 ? 1 : -1;
+    f.ph += dt * 9;
+    if (d <= sp * dt) {
+      f.x = tg.x; f.y = tg.y;
+      if (!tg.via) {
+        if (f.seat >= 0) { f.state = 'drink'; f.p = 0; f.sitDir = f.x < OX ? 1 : -1; }
+        else f.gone = true;
+      }
+    } else { f.x += dx / d * sp * dt; f.y += dy / d * sp * dt; }
+  } else if (f.state === 'drink') {
+    f.life = Math.min(1, f.life + dt * 0.6); f.p += dt / 1.4; if (f.p >= 1) f.state = 'sit';
+  } else if (f.state === 'sit') {
+    f.life = Math.min(1, f.life + dt * 0.6);
+  }
+  if (f.bub) { f.bub.t += dt; if (f.bub.t > 1.9 || (f.state !== 'crawl')) f.bub = null; }
+  if (f.state !== 'crawl' && f.track.length && Math.random() < dt * 8) f.track.shift();
+}
+
+function update(dt) {
+  time += dt;
+  if (!ended) { elapsed += dt; if (elapsed >= ROUND) { ended = true; endT = 0; } }
+  else endT += dt;
+  const T = clamp(elapsed / ROUND, 0, 1);
+  if (!ended) {
+    spawnT -= dt;
+    if (spawnT <= 0) {
+      let crawling = 0; for (const f of figs) if (f.state === 'crawl') crawling++;
+      if (crawling < 16) spawnEdge(T);
+      spawnT = lerp(3.0, 1.1, T) * rnd(0.8, 1.2);
+    }
+    if (COVER) {
+      autoT -= dt;
+      if (autoT <= 0) {
+        autoT = 1.7;
+        const c = figs.filter(f => f.state === 'crawl' && f.x > U && f.x < W - U);
+        if (c.length > 3) save(c[0]);
+      }
+    }
+  }
+  for (const f of figs) updFig(f, dt);
+  figs = figs.filter(f => !f.gone);
+  for (const p of phones) {
+    p.t += dt;
+    if (!p.landed) {
+      p.vy += U * 14 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+      if (p.vy > 0 && p.y >= p.gy) { p.y = p.gy; p.landed = true; p.rot = rnd(-0.5, 0.5); p.t = 0; puff(p.x, p.y, p.s, 7); }
+    } else if (p.dead) { if (p.t > 3.5) p.lit = Math.max(0, p.lit - dt / 2); }
+    else p.lit = Math.max(0, p.lit - dt / 1.8);
+    if (p.bub) { p.bub.t += dt; if (p.bub.t > 2.8) p.bub = null; }
+    p.a = p.landed && p.t > 8 ? Math.max(0, 1 - (p.t - 8) / 2) : 1;
+    if (p.landed && p.t > 10) p.gone = true;
+  }
+  phones = phones.filter(p => !p.gone);
+  for (const p of parts) { p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  parts = parts.filter(p => p.life > 0);
+  for (const fl of floats) { fl.t += dt; fl.y -= U * 0.55 * dt; }
+  floats = floats.filter(fl => fl.t < 1.3);
+  for (const m of mounds) m.t += dt;
+  mounds = mounds.filter(m => m.t < 14);
+}
+
+/* ---------- drawing ---------- */
+function fillRidge(pts, top, bot, y1) {
+  let minY = Infinity; for (const p of pts) minY = Math.min(minY, p[1]);
+  const g = cx.createLinearGradient(0, minY, 0, y1);
+  g.addColorStop(0, rgba(top)); g.addColorStop(1, rgba(bot));
+  cx.fillStyle = g; cx.beginPath(); cx.moveTo(pts[0][0], y1);
+  for (const p of pts) cx.lineTo(p[0], p[1]);
+  cx.lineTo(pts[pts.length - 1][0], y1); cx.closePath(); cx.fill();
+}
+
+function palm(x, y, h, lean, s, sk) {
+  const trunk = mixc([128, 86, 52], [60, 40, 50], sk), leaf = mixc([72, 146, 74], [36, 62, 66], sk);
+  const tx = x + lean * h, ty = y - h;
+  cx.lineCap = 'round'; cx.strokeStyle = rgba(trunk); cx.lineWidth = U * 0.17 * s;
+  cx.beginPath(); cx.moveTo(x, y); cx.quadraticCurveTo(x + lean * h * 0.1, y - h * 0.6, tx, ty); cx.stroke();
+  cx.strokeStyle = rgba(leaf); cx.lineWidth = U * 0.15 * s;
+  const L = U * 1.15 * s, sway = Math.sin(time * 1.2 + x) * 0.06;
+  for (let i = 0; i < 7; i++) {
+    const a = -Math.PI / 2 + (i - 3) * 0.62 + sway;
+    const ex = tx + Math.cos(a) * L * 1.1, ey = ty + Math.sin(a) * L * 0.55 + L * 0.45;
+    cx.beginPath(); cx.moveTo(tx, ty);
+    cx.quadraticCurveTo(tx + Math.cos(a) * L * 0.7, ty + Math.sin(a) * L * 0.8 - L * 0.1, ex, ey); cx.stroke();
+  }
+  cx.fillStyle = rgba(mixc([110, 70, 40], [50, 34, 40], sk));
+  for (let i = 0; i < 3; i++) { cx.beginPath(); cx.arc(tx + (i - 1) * U * 0.09 * s, ty + U * 0.1 * s, U * 0.07 * s, 0, 6.29); cx.fill(); }
+}
+
+function drawOasis(sk) {
+  const s = sc(OY);
+  palm(OX + PRX * 0.7, OY - PRY * 0.35, U * 2.5 * s, 0.16, s, sk);
+  palm(OX - PRX * 0.55, OY - PRY * 0.5, U * 1.9 * s, -0.18, s * 0.9, sk);
+  cx.fillStyle = rgba(mixc([244, 210, 152], [170, 110, 104], sk));
+  ellipse(OX, OY + PRY * 0.08, PRX + U * 0.35 * s, PRY + U * 0.18 * s); cx.fill();
+  const g = cx.createLinearGradient(0, OY - PRY, 0, OY + PRY);
+  g.addColorStop(0, rgba(mixc([120, 205, 215], [90, 100, 150], sk)));
+  g.addColorStop(1, rgba(mixc([46, 130, 170], [40, 50, 100], sk)));
+  cx.fillStyle = g; ellipse(OX, OY, PRX, PRY); cx.fill();
+  cx.strokeStyle = 'rgba(255,255,255,0.45)'; cx.lineWidth = Math.max(1, U * 0.04 * s); cx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const ph = time * 0.8 + i * 2.1, xx = OX + Math.sin(ph) * PRX * 0.45, yy = OY + (i - 1) * PRY * 0.35;
+    cx.beginPath(); cx.moveTo(xx - PRX * 0.16, yy); cx.lineTo(xx + PRX * 0.16, yy); cx.stroke();
+  }
+  cx.strokeStyle = rgba(mixc([96, 160, 80], [44, 70, 66], sk)); cx.lineWidth = Math.max(1, U * 0.05 * s);
+  for (let i = 0; i < 9; i++) {
+    const a = Math.PI * (0.9 + i * 0.13), bx = OX + Math.cos(a) * (PRX + U * 0.2 * s), by = OY + Math.sin(a) * (PRY + U * 0.1 * s);
+    for (let j = -1; j <= 1; j++) { cx.beginPath(); cx.moveTo(bx, by); cx.lineTo(bx + j * U * 0.08 * s, by - U * 0.22 * s); cx.stroke(); }
+  }
+}
+
+function drawBubble(x, y, txt, a, fs, dead) {
+  if (a <= 0) return;
+  cx.save(); cx.globalAlpha = a;
+  cx.font = `600 ${fs}px ${F}`;
+  const tw = cx.measureText(txt).width, pw = tw + fs * 1.6, ph = fs * 1.7;
+  let bx = clamp(x - pw / 2, 4, W - pw - 4);
+  cx.fillStyle = dead ? 'rgba(40,30,50,0.85)' : 'rgba(255,255,255,0.95)';
+  rr(bx, y - ph, pw, ph, ph / 2); cx.fill();
+  cx.beginPath(); cx.moveTo(x - fs * 0.3, y - 1); cx.lineTo(x + fs * 0.3, y - 1); cx.lineTo(x, y + fs * 0.45); cx.closePath(); cx.fill();
+  cx.fillStyle = '#ff4d5e'; cx.beginPath(); cx.arc(bx + fs * 0.62, y - ph / 2, fs * 0.22, 0, 6.29); cx.fill();
+  cx.fillStyle = dead ? '#bdf4ff' : '#2b2233'; cx.textBaseline = 'middle'; cx.textAlign = 'left';
+  cx.fillText(txt, bx + fs * 1.05, y - ph / 2 + 1);
+  cx.restore();
+}
+
+function drawFig(f) {
+  const s = sc(f.y), fu = U * s;
+  let P, dir = f.dir, phone = false, eyeUp = false;
+  if (f.state === 'crawl') { P = crawlPose(f.ph); phone = true; }
+  else if (f.state === 'rise') { const t = easeOut(clamp(f.p, 0, 1)); P = blend(crawlPose(f.ph), standPose(0, false), t); eyeUp = t > 0.45; }
+  else if (f.state === 'walk') { P = standPose(f.ph, true); eyeUp = true; }
+  else if (f.state === 'drink') { P = sitPose(time, true); dir = f.sitDir; }
+  else { P = sitPose(time + f.seed, false); dir = f.sitDir; eyeUp = true; }
+  const col = mixc(BASE, DRY, (1 - f.life) * 0.85);
+  cx.fillStyle = 'rgba(110,60,30,0.16)';
+  ellipse(f.x, f.y + fu * 0.02, fu * (f.state === 'crawl' ? 1.0 : 0.45), fu * 0.11); cx.fill();
+  cx.save();
+  let jx = 0;
+  if (f.state === 'crawl' && f.life < 0.3) jx = (Math.random() - 0.5) * fu * 0.05 * (1 - f.life / 0.3);
+  cx.translate(f.x + jx, f.y); cx.scale(dir * fu, fu);
+  cx.lineCap = 'round'; cx.lineJoin = 'round';
+  const back = mixc(col, [20, 10, 20], 0.18);
+  const L = (a, b, w, c) => { cx.strokeStyle = rgba(c); cx.lineWidth = w; cx.beginPath(); cx.moveTo(P[a][0], P[a][1]); cx.lineTo(P[b][0], P[b][1]); cx.stroke(); };
+  L('hip', 'k2', 0.15, back); L('k2', 'f2', 0.13, back); L('sh', 'h2', 0.12, back);
+  L('hip', 'sh', 0.28, col);
+  L('hip', 'k1', 0.15, col); L('k1', 'f1', 0.13, col);
+  cx.fillStyle = rgba(col); cx.beginPath(); cx.arc(P.head[0], P.head[1], 0.17, 0, 6.29); cx.fill();
+  L('sh', 'h1', 0.12, col);
+  if (phone) {
+    const mx = (P.h1[0] + P.head[0]) / 2, my = (P.h1[1] + P.head[1]) / 2;
+    const g = cx.createRadialGradient(mx, my, 0, mx, my, 0.5);
+    g.addColorStop(0, 'rgba(140,235,255,0.5)'); g.addColorStop(1, 'rgba(140,235,255,0)');
+    cx.fillStyle = g; cx.beginPath(); cx.arc(mx, my, 0.5, 0, 6.29); cx.fill();
+    cx.save(); cx.translate(P.h1[0], P.h1[1]); cx.rotate(-0.9);
+    cx.fillStyle = '#1d1b26'; rr(-0.06, -0.1, 0.12, 0.2, 0.03); cx.fill();
+    cx.fillStyle = `rgba(160,242,255,${0.8 + 0.2 * Math.sin(time * 7 + f.seed)})`; rr(-0.045, -0.08, 0.09, 0.16, 0.02); cx.fill();
+    cx.restore();
+  }
+  cx.fillStyle = phone ? 'rgba(200,250,255,0.95)' : 'rgba(255,240,220,0.9)';
+  const ex = P.head[0] + (eyeUp ? 0.08 : phone ? 0.09 : 0.1), ey = P.head[1] + (eyeUp ? -0.06 : phone ? 0.05 : 0);
+  cx.beginPath(); cx.arc(ex, ey, 0.035, 0, 6.29); cx.fill();
+  cx.restore();
+}
+
+function drawPhone(p) {
+  const fu = U * p.s;
+  cx.save(); cx.globalAlpha = p.a; cx.translate(p.x, p.y); cx.rotate(p.rot); cx.scale(fu, fu);
+  if (p.lit > 0.01) {
+    const g = cx.createRadialGradient(0, 0, 0, 0, 0, 0.6);
+    g.addColorStop(0, `rgba(140,235,255,${0.4 * p.lit})`); g.addColorStop(1, 'rgba(140,235,255,0)');
+    cx.fillStyle = g; cx.beginPath(); cx.arc(0, 0, 0.6, 0, 6.29); cx.fill();
+  }
+  cx.fillStyle = '#1d1b26'; rr(-0.07, -0.12, 0.14, 0.24, 0.03); cx.fill();
+  cx.fillStyle = `rgba(160,242,255,${0.1 + 0.85 * p.lit})`; rr(-0.055, -0.1, 0.11, 0.2, 0.02); cx.fill();
+  cx.restore();
+}
+
+function draw() {
+  const T = clamp(elapsed / ROUND, 0, 1), sk = smooth(0.55, 1, T);
+  cx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const top = mixc([243, 158, 86], [58, 36, 92], sk), bot = mixc([255, 228, 176], [247, 134, 92], sk);
+  let g = cx.createLinearGradient(0, 0, 0, HY + U);
+  g.addColorStop(0, rgba(top)); g.addColorStop(1, rgba(bot));
+  cx.fillStyle = g; cx.fillRect(0, 0, W, HY + U * 2);
+  if (sk > 0.55) for (const s of stars) {
+    cx.fillStyle = `rgba(255,250,235,${((sk - 0.55) / 0.45) * (0.45 + 0.4 * Math.sin(time * 2 + s.tw))})`;
+    cx.fillRect(s.x, s.y, s.r, s.r);
+  }
+  const sy = lerp(HY * 0.28, HY + U * 0.25, smooth(0, 1, T)), sxp = W * 0.27, sr = U * 1.2;
+  const sunc = mixc([255, 250, 226], [255, 140, 86], sk);
+  g = cx.createRadialGradient(sxp, sy, sr * 0.6, sxp, sy, sr * 4.5);
+  g.addColorStop(0, rgba(sunc, 0.55)); g.addColorStop(1, rgba(sunc, 0));
+  cx.fillStyle = g; cx.fillRect(0, 0, W, HY + U * 2);
+  cx.fillStyle = rgba(sunc); cx.beginPath(); cx.arc(sxp, sy, sr, 0, 6.29); cx.fill();
+
+  fillRidge(far, mixc([240, 192, 126], [150, 86, 112], sk), mixc([232, 178, 112], [130, 76, 100], sk), H);
+  fillRidge(mid, mixc([234, 176, 106], [170, 96, 100], sk), mixc([226, 166, 98], [150, 84, 92], sk), H);
+  fillRidge(near, mixc([238, 184, 112], [186, 108, 96], sk), mixc([214, 150, 84], [112, 64, 76], sk), H);
+
+  if (sk < 0.85) {
+    cx.strokeStyle = `rgba(255,255,255,${0.09 * (1 - sk)})`; cx.lineWidth = 1;
+    for (let i = 0; i < 5; i++) {
+      const y = HY + (GY0 - HY) * (i + 1) / 6;
+      cx.beginPath();
+      for (let x = 0; x <= W; x += 12) { const yy = y + Math.sin(x * 0.03 + time * 2 + i) * 1.5; x ? cx.lineTo(x, yy) : cx.moveTo(x, yy); }
+      cx.stroke();
+    }
+  }
+  cx.fillStyle = rgba(mixc([186, 126, 72], [90, 52, 62], sk), 0.5);
+  for (const p of pebbles) { ellipse(p.x, p.y, p.r * 1.6, p.r); cx.fill(); }
+
+  drawOasis(sk);
+
+  for (const f of figs) {
+    if (f.track.length < 2) continue;
+    cx.strokeStyle = rgba(mixc([170, 110, 60], [80, 44, 56], sk), 0.18); cx.lineWidth = Math.max(1, U * sc(f.y) * 0.1); cx.lineCap = 'round';
+    cx.beginPath(); cx.moveTo(f.track[0][0], f.track[0][1]);
+    for (const t of f.track) cx.lineTo(t[0], t[1]);
+    cx.stroke();
+  }
+  for (const m of mounds) {
+    const a = m.t > 10 ? 1 - (m.t - 10) / 4 : 1;
+    cx.fillStyle = rgba(mixc(DRY, [150, 100, 90], sk), 0.85 * a);
+    ellipse(m.x, m.y, U * m.s * 0.75, U * m.s * 0.2); cx.fill();
+    ellipse(m.x - U * m.s * 0.05, m.y - U * m.s * 0.08, U * m.s * 0.4, U * m.s * 0.14); cx.fill();
+  }
+
+  const ents = [];
+  for (const f of figs) ents.push([f.y, 0, f]);
+  for (const p of phones) ents.push([p.gy, 1, p]);
+  ents.sort((a, b) => a[0] - b[0]);
+  for (const e of ents) e[1] ? drawPhone(e[2]) : drawFig(e[2]);
+
+  for (const p of parts) { cx.fillStyle = rgba(p.col, clamp(p.life / p.max, 0, 1)); cx.fillRect(p.x - p.r / 2, p.y - p.r / 2, p.r, p.r); }
+
+  for (const f of figs) if (f.bub) {
+    const fu = U * sc(f.y), t = f.bub.t, a = t < 0.2 ? t / 0.2 : t > 1.5 ? (1.9 - t) / 0.4 : 1;
+    drawBubble(f.x + f.dir * 0.47 * fu, f.y - 0.72 * fu - t * fu * 0.25, f.bub.txt, a, clamp(fu * 0.3, 10, 15), false);
+  }
+  for (const p of phones) if (p.bub && p.bub.t > 0) {
+    const fu = U * p.s, t = p.bub.t, a = (t < 0.2 ? t / 0.2 : t > 2.3 ? (2.8 - t) / 0.5 : 1) * p.a;
+    drawBubble(p.x, p.y - fu * 0.35, p.bub.txt, a, clamp(fu * 0.28, 10, 14), true);
+  }
+  for (const fl of floats) {
+    const a = fl.t < 0.15 ? fl.t / 0.15 : fl.t > 0.9 ? (1.3 - fl.t) / 0.4 : 1;
+    cx.save(); cx.globalAlpha = a; cx.font = `700 ${clamp(U * 0.42, 13, 20)}px ${F}`; cx.textAlign = 'center';
+    cx.fillStyle = 'rgba(90,40,30,0.35)'; cx.fillText(fl.txt, fl.x + 1, fl.y + 2);
+    cx.fillStyle = '#fffaf0'; cx.fillText(fl.txt, fl.x, fl.y); cx.restore();
+  }
+
+  const fs = clamp(U * 0.42, 13, 19);
+  cx.font = `700 ${fs}px ${F}`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  if (!ended) {
+    const txt = `looked up ${saved}   ·   dust ${dust}`;
+    cx.fillStyle = 'rgba(80,36,24,0.3)'; cx.fillText(txt, W / 2 + 1, fs * 1.5 + 2);
+    cx.fillStyle = '#fffaf0'; cx.fillText(txt, W / 2, fs * 1.5);
+  }
+  if (!firstSave && !COVER && elapsed < 11 && !ended) {
+    const a = (0.65 + 0.35 * Math.sin(time * 4)) * (elapsed > 9 ? (11 - elapsed) / 2 : 1);
+    cx.save(); cx.globalAlpha = a; cx.font = `600 ${fs * 0.95}px ${F}`;
+    const ht = 'tap the ones staring at their phones';
+    cx.fillStyle = 'rgba(80,36,24,0.3)'; cx.fillText(ht, W / 2 + 1, fs * 3.1 + 2);
+    cx.fillStyle = '#fffaf0'; cx.fillText(ht, W / 2, fs * 3.1); cx.restore();
+    const f = figs.find(q => q.state === 'crawl' && q.x > 0 && q.x < W);
+    if (f) {
+      const fu = U * sc(f.y), r = fu * (1.05 + 0.15 * Math.sin(time * 4));
+      cx.save(); cx.globalAlpha = a * 0.8; cx.strokeStyle = '#fffaf0'; cx.lineWidth = 2.5;
+      cx.beginPath(); cx.arc(f.x - f.dir * 0.15 * fu, f.y - 0.3 * fu, r, 0, 6.29); cx.stroke(); cx.restore();
+    }
+  }
+  if (ended && endT > 1.4) {
+    const a = smooth(1.4, 3, endT);
+    cx.fillStyle = `rgba(25,14,38,${0.55 * a})`; cx.fillRect(0, 0, W, H);
+    let still = 0; for (const f of figs) if (f.state === 'crawl') still++;
+    const lines = [`${saved} looked up`, `${dust} turned to dust`];
+    if (still) lines.push(`${still} still scrolling`);
+    cx.save(); cx.globalAlpha = a; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = '#fffaf0';
+    const big = clamp(U * 1.0, 28, 52), mid2 = clamp(U * 0.5, 15, 24);
+    let y = H * 0.36;
+    cx.font = `800 ${big}px ${F}`; cx.fillText('Sunset.', W / 2, y); y += big * 1.2;
+    cx.font = `600 ${mid2}px ${F}`;
+    for (const l of lines) { cx.fillText(l, W / 2, y); y += mid2 * 1.5; }
+    if (endT > 3) {
+      cx.globalAlpha = a * (0.6 + 0.4 * Math.sin(time * 3));
+      cx.font = `500 ${mid2 * 0.85}px ${F}`; cx.fillText('tap to go again', W / 2, y + mid2 * 0.8);
+    }
+    cx.restore();
+  }
+}
+
+/* ---------- input & loop ---------- */
+function onDown(e) {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (ended) { if (endT > 3) reset(); return; }
+  let best = null, bd = 1e9;
+  for (const f of figs) {
+    if (f.state !== 'crawl') continue;
+    const fu = U * sc(f.y), px = f.x - f.dir * 0.15 * fu, py = f.y - 0.3 * fu, d = Math.hypot(x - px, y - py);
+    if (d < Math.max(34, fu * 1.05) && d < bd) { bd = d; best = f; }
+  }
+  if (best) save(best);
+  else if (y > HY) puff(x, y, sc(y), 5);
+}
+cv.addEventListener('pointerdown', onDown, { passive: false });
+window.addEventListener('resize', layout);
+
+layout(); reset();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__lookup = { state: () => ({ saved, dust, elapsed, ended, crawlers: figs.filter(f => f.state === 'crawl').map(f => ({ x: f.x - f.dir * 0.15 * U * sc(f.y), y: f.y - 0.3 * U * sc(f.y) })) }) };
+})();
+</script>
+</body>
+</html>
